@@ -1,0 +1,22 @@
+[
+  {"id": "q01", "question": "How much does the Team plan cost per member when billed monthly?", "answer": "49 USD per member per month", "doc": "billing.md", "evidence": ["49 USD per member per month"]},
+  {"id": "q02", "question": "How many days after the invoice date is payment due?", "answer": "15 days", "doc": "billing.md", "evidence": ["due within 15 days"]},
+  {"id": "q03", "question": "What is the price of outbound data transfer after the free allowance?", "answer": "0.08 USD per GB", "doc": "billing.md", "evidence": ["0.08 USD per GB"]},
+  {"id": "q04", "question": "Within how many days can an annual subscription be refunded in full?", "answer": "14 days", "doc": "billing.md", "evidence": ["refunded in full within 14 days"]},
+  {"id": "q05", "question": "How many requests per minute can a Team API key send?", "answer": "600 requests per minute", "doc": "rate-limits.md", "evidence": ["600 requests per minute"]},
+  {"id": "q06", "question": "Which HTTP status code is returned when the rate limit bucket is empty?", "answer": "429", "doc": "rate-limits.md", "evidence": ["HTTP 429"]},
+  {"id": "q07", "question": "What is the maximum number of records per bulk import call?", "answer": "500 records", "doc": "rate-limits.md", "evidence": ["at most 500 records"]},
+  {"id": "q08", "question": "What monthly uptime is committed for Enterprise accounts?", "answer": "99.99 percent", "doc": "sla.md", "evidence": ["99.99 percent for Enterprise"]},
+  {"id": "q09", "question": "What service credit applies when uptime falls below 95 percent?", "answer": "50 percent credit", "doc": "sla.md", "evidence": ["50 percent credit"]},
+  {"id": "q10", "question": "How far in advance must scheduled maintenance be announced to be excluded from downtime?", "answer": "72 hours", "doc": "sla.md", "evidence": ["72 hours in advance"]},
+  {"id": "q11", "question": "How long does an old API key keep working after it is rotated?", "answer": "24 hours", "doc": "security.md", "evidence": ["24 hour grace period"]},
+  {"id": "q12", "question": "For how many days is the audit log kept?", "answer": "400 days", "doc": "security.md", "evidence": ["kept for 400 days"]},
+  {"id": "q13", "question": "How often are databases backed up automatically?", "answer": "every 6 hours", "doc": "data-retention.md", "evidence": ["every 6 hours"]},
+  {"id": "q14", "question": "How long do deleted projects stay in the trash before being erased?", "answer": "14 days", "doc": "data-retention.md", "evidence": ["trash area for 14 days"]},
+  {"id": "q15", "question": "In how many regions does Aurora Cloud run?", "answer": "five regions", "doc": "regions.md", "evidence": ["five regions"]},
+  {"id": "q16", "question": "How long does a database failover take within a region?", "answer": "under 30 seconds", "doc": "regions.md", "evidence": ["under 30 seconds"]},
+  {"id": "q17", "question": "What is the first response time for a severity 1 ticket on an Enterprise account?", "answer": "15 minutes", "doc": "support.md", "evidence": ["within 15 minutes"]},
+  {"id": "q18", "question": "Which word can a customer reply with to request escalation of a ticket?", "answer": "ESCALATE", "doc": "support.md", "evidence": ["the word ESCALATE"]},
+  {"id": "q19", "question": "Who is the only person allowed to declare an incident resolved?", "answer": "the incident commander", "doc": "incidents.md", "evidence": ["only person who can declare an incident resolved"]},
+  {"id": "q20", "question": "Within how many business days must a postmortem be published internally?", "answer": "5 business days", "doc": "incidents.md", "evidence": ["within 5 business days"]}
+]
