@@ -30,7 +30,7 @@ Each problem page has an **AI coach** panel that works on the code currently in 
 - **Review my code** runs the tests and returns a summary, time and space complexity, issues and suggestions. It does not count as an attempt and does not change your review schedule.
 - **Hint for my code** gives one hint at a time, aimed at where your code is now. It never writes the fix for you.
 
-With a real model ([providers](llm-providers.md)) the feedback is specific to your code. The offline mock model estimates complexity from the shape of the code (loop nesting, sorting, recursion, hashing) and replays the authored hints in order, so treat its output as a rough guide. The logic is in `learning_hub/ai/coach.py`.
+With a real model ([providers](llm-providers.md)) the feedback is specific to your code. The offline mock model estimates complexity from the shape of the code (loop nesting, sorting, recursion, hashing) and replays the authored hints in order (the later ones are deliberately more direct), so treat its output as a rough guide. The logic is in `learning_hub/ai/coach.py`.
 
 ## The judge
 

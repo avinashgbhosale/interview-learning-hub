@@ -41,7 +41,7 @@ Open a case and choose **Practise with the AI interviewer**:
 2. Type your answer (Ctrl+Enter sends it). It follows the seven phases, and probes answers that are vague or have no numbers. An interview is at most 12 answers.
 3. Press **End interview and get feedback**. You get a verdict, a 1–5 score and comment for each phase, strengths, improvements, and which checklist points you covered or missed. The result is saved with your other mock interviews.
 
-Use a real model for this: it reacts to what you actually said. The offline mock model walks the phases in a fixed order and grades by keyword overlap and answer length, which is only good enough to try the flow. The transcript lives in your browser, so reloading the page starts over.
+Use a real model for this: it reacts to what you actually said. Treat the grade as a second opinion rather than a verdict; models sometimes bundle questions or miss a point you made, so check the missed list against the worked design. The offline mock model walks the phases in a fixed order and grades by keyword overlap and answer length, which is only good enough to try the flow. The transcript lives in your browser, so reloading the page starts over.
 
 ## The estimator
 

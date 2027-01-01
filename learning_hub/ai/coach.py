@@ -19,6 +19,7 @@ INTERVIEWER_SYSTEM = """[task:interviewer] You are a senior engineer running a s
 Ask exactly ONE short question about ONE topic at a time (at most three sentences). Follow the phases in order, but react to
 what the candidate just said: probe vague claims, ask for numbers, and challenge risky choices.
 Never explain the solution or list what is missing; that comes in the feedback afterwards.
+Do not join several questions with "and", and do not repeat a question the candidate already answered.
 Reply with the question only."""
 
 FEEDBACK_SYSTEM = """[task:feedback] You are a senior engineer writing feedback after a system design interview.
@@ -28,7 +29,8 @@ Reply with JSON only:
  "phases": [{"title": "...", "score": 1-5, "comment": "one sentence"}],
  "covered": [numbers of the checklist points the candidate covered],
  "strengths": ["..."], "improvements": ["..."]}
-Include every phase exactly once and in order. Score a phase 1 if it was not discussed."""
+Include every phase exactly once and in order. Score a phase 1 if it was not discussed.
+Keep "covered" consistent with your comments: if you credit the candidate for something, include its checklist number."""
 
 REVIEW_SYSTEM = """[task:review] You are a code reviewer helping someone prepare for coding interviews.
 Review their Python submission. Reply with JSON only:
@@ -227,7 +229,7 @@ def next_hint(llm: LLM, problem: Any, code: str, result: dict[str, Any], given: 
     reply = llm.chat(
         [{"role": "system", "content": HINT_SYSTEM}, {"role": "user", "content": prompt}],
         temperature=0.3,
-        max_tokens=200,
+        max_tokens=500,
     )
     hint = re.sub(r"^Hint\s*:\s*", "", reply.strip(), flags=re.I)
     hint = hint or "Trace the first failing test by hand and note where your code's state differs from what you expect."
