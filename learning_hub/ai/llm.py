@@ -1,0 +1,354 @@
+"""Chat model providers behind one small interface.
+
+* ``nvidia``  - NVIDIA API Catalog (OpenAI-compatible), key in ``NVIDIA_API_KEY``
+* ``openai``  - any OpenAI-compatible endpoint (``OPENAI_API_KEY``, ``OPENAI_BASE_URL``)
+* ``mock``    - deterministic offline model, no network, used by tests and as the
+                fallback when no key is configured
+
+``LLM_PROVIDER`` picks one explicitly; the default ``auto`` uses the first that
+is configured. ``LLM_MODEL`` overrides the model name.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+import httpx
+
+from .text import sentences, terms
+
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_DEFAULT_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+OPENAI_BASE_URL = "https://api.openai.com/v1"
+OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
+
+Message = dict[str, str]
+
+
+class LLMError(RuntimeError):
+    """The provider could not return a completion."""
+
+
+class LLM(Protocol):
+    provider: str
+    model: str
+
+    def chat(
+        self,
+        messages: list[Message],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 800,
+        stop: list[str] | None = None,
+    ) -> str: ...
+
+
+@dataclass
+class Usage:
+    calls: int = 0
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    seconds: float = 0.0
+
+    def as_dict(self) -> dict[str, Any]:
+        return {
+            "calls": self.calls,
+            "prompt_tokens": self.prompt_tokens,
+            "completion_tokens": self.completion_tokens,
+            "seconds": round(self.seconds, 2),
+        }
+
+
+@dataclass
+class OpenAICompatibleLLM:
+    """Chat completions against any server that speaks the OpenAI wire format."""
+
+    base_url: str
+    api_key: str
+    model: str
+    provider: str = "openai"
+    timeout: float = 120.0
+    retries: int = 2
+    usage: Usage = field(default_factory=Usage)
+
+    def chat(
+        self,
+        messages: list[Message],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 800,
+        stop: list[str] | None = None,
+    ) -> str:
+        body: dict[str, Any] = {
+            "model": self.model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if stop:
+            body["stop"] = stop
+        started = time.perf_counter()
+        last_error = "no attempt made"
+        for attempt in range(self.retries + 1):
+            try:
+                response = httpx.post(
+                    f"{self.base_url.rstrip('/')}/chat/completions",
+                    headers={"Authorization": f"Bearer {self.api_key}"},
+                    json=body,
+                    timeout=self.timeout,
+                )
+            except httpx.HTTPError as exc:
+                last_error = f"{type(exc).__name__}: {exc}"
+            else:
+                if response.status_code == 200:
+                    data = response.json()
+                    usage = data.get("usage") or {}
+                    self.usage.calls += 1
+                    self.usage.prompt_tokens += usage.get("prompt_tokens") or 0
+                    self.usage.completion_tokens += usage.get("completion_tokens") or 0
+                    self.usage.seconds += time.perf_counter() - started
+                    message = data["choices"][0]["message"]
+                    return (message.get("content") or "").strip()
+                last_error = f"HTTP {response.status_code}: {response.text[:300]}"
+                if response.status_code not in (408, 429) and response.status_code < 500:
+                    break
+            if attempt < self.retries:
+                time.sleep(1.5 * (attempt + 1))
+        raise LLMError(f"{self.provider} request for {self.model} failed: {last_error}")
+
+
+# --------------------------------------------------------------------- mock
+_EXPRESSION = re.compile(r"\d[\d\s.,]*(?:\s*(?:\*\*|[-+*/%^x×])\s*\(?\s*\d[\d\s.,]*\)?)+")
+_CONTEXT_BLOCK = re.compile(r"^\[(\d+)\][^\n]*\n(.*?)(?=^\[\d+\]|\Z)", re.S | re.M)
+
+
+def _section(text: str, label: str) -> str:
+    """Return the text following ``label:`` up to the next blank line + label or the end."""
+    match = re.search(rf"^{label}:[ \t]*(.*?)(?=\n\n[A-Z][A-Za-z ]+:|\Z)", text, re.S | re.M)
+    return match.group(1).strip() if match else ""
+
+
+def _overlap(query_terms: set[str], text: str) -> float:
+    if not query_terms:
+        return 0.0
+    return len(query_terms & set(terms(text))) / len(query_terms)
+
+
+def find_expression(text: str) -> str | None:
+    match = _EXPRESSION.search(text)
+    if not match:
+        return None
+    expression = match.group(0).strip().rstrip(".,")
+    expression = expression.replace("×", "*").replace("x", "*").replace("^", "**").replace(",", "")
+    return expression
+
+
+@dataclass
+class MockLLM:
+    """A rule-based stand-in for a chat model.
+
+    It reads the ``[task:...]`` tag at the start of the system prompt and answers
+    the way a careful model would: extractive answers with citations for RAG,
+    tool calls for the agent, JSON for judges and planners. Output is a pure
+    function of the input, so tests and offline demos are reproducible.
+    """
+
+    provider: str = "mock"
+    model: str = "mock-extractive"
+    usage: Usage = field(default_factory=Usage)
+
+    def chat(
+        self,
+        messages: list[Message],
+        *,
+        temperature: float = 0.0,
+        max_tokens: int = 800,
+        stop: list[str] | None = None,
+    ) -> str:
+        self.usage.calls += 1
+        system = next((m["content"] for m in messages if m["role"] == "system"), "")
+        user = "\n\n".join(m["content"] for m in messages if m["role"] != "system")
+        task = re.match(r"\[task:(\w+)\]", system)
+        handler = getattr(self, f"_{task.group(1)}", None) if task else None
+        if handler is None:
+            return "[mock model] " + " ".join(user.split())[:200]
+        return handler(user)
+
+    # ------------------------------------------------------------------ rag
+    def _rag(self, user: str) -> str:
+        question = _section(user, "Question")
+        context = _section(user, "Context")
+        query = set(terms(question))
+        scored = []
+        for number, body in _CONTEXT_BLOCK.findall(context):
+            for position, sentence in enumerate(sentences(body)):
+                if sentence.startswith("#"):  # a heading names a topic, it does not answer anything
+                    continue
+                score = _overlap(query, sentence)
+                if score > 0:
+                    scored.append((-score, int(number), position, sentence))
+        scored.sort()
+        if not scored or -scored[0][0] < 0.34:
+            return "I don't know based on the provided documents."
+        best = -scored[0][0]
+        picked = [s for s in scored if -s[0] >= best * 0.8][:2]
+        return " ".join(f"{sentence} [{number}]" for _, number, _, sentence in picked)
+
+    # ---------------------------------------------------------------- agent
+    def _agent(self, user: str) -> str:
+        question = _section(user, "Question")
+        observations = re.findall(r"^Observation: (.*?)(?=^(?:Thought|Action|Observation):|\Z)", user, re.S | re.M)
+        actions = re.findall(r"^Action: (\w+)", user, re.M)
+        expression = find_expression(question)
+        wants_code = bool(re.search(r"\b(python|code|script|program)\b", question, re.I))
+        question_text = _EXPRESSION.sub(" ", question) if expression else question
+        question_text = re.sub(
+            r"[\s,;]*(?:\b(?:and|then|also|what is|what's|compute|calculate)\b[\s,]*)*[?.\s]*$", "", question_text
+        )
+        wants_docs = len([t for t in terms(question_text) if not t.isdigit()]) >= 3 and not wants_code
+
+        if wants_docs and "search_docs" not in actions:
+            return (
+                "Thought: I should look this up in the documents first.\n"
+                f"Action: search_docs\nAction Input: {question_text.strip()}"
+            )
+        if expression and "calculator" not in actions:
+            return (
+                "Thought: This needs exact arithmetic, so I will use the calculator.\n"
+                f"Action: calculator\nAction Input: {expression}"
+            )
+        if wants_code and "python" not in actions:
+            code = re.search(r"```(?:python)?\n(.*?)```", question, re.S)
+            snippet = code.group(1).strip() if code else "print(sum(range(1, 11)))"
+            return f"Thought: I will run code for this.\nAction: python\nAction Input: {snippet}"
+        if not observations:
+            return (
+                "Thought: I can answer directly.\nFinal Answer: I could not find a tool that helps with this question."
+            )
+
+        parts = []
+        for action, observation in zip(actions, observations, strict=False):
+            observation = observation.strip()
+            if action == "search_docs":
+                query = set(terms(question_text))
+                best = max(sentences(observation), key=lambda s: _overlap(query, s), default="")
+                best = re.sub(r"^\[\d+\]\s*(\([^)]*\)\s*)?", "", best)
+                if best:
+                    parts.append(best)
+            elif action == "calculator":
+                parts.append(f"The calculation gives {observation}.")
+            else:
+                parts.append(f"The code printed: {observation}")
+        return "Thought: I have what I need.\nFinal Answer: " + " ".join(parts)
+
+    # ------------------------------------------------------------------ plan
+    def _plan(self, user: str) -> str:
+        question = _section(user, "Question") or user
+        pieces = re.split(r"\?\s+|;\s+|\.\s+(?=[A-Z])|,?\s+(?:and then|then|and also|also)\s+", question)
+        steps = [p.strip(" ?.") for p in pieces if len(p.strip(" ?.")) > 3]
+        return json.dumps(steps[:5] or [question])
+
+    def _synthesize(self, user: str) -> str:
+        results = re.findall(r"^Result \d+: (.*)$", user, re.M)
+        return " ".join(results) if results else "No results."
+
+    # ----------------------------------------------------------------- judge
+    def _judge(self, user: str) -> str:
+        answer = _section(user, "Answer")
+        context = _section(user, "Context")
+        question = _section(user, "Question")
+        if context:  # faithfulness: how much of the answer is supported by the context
+            answer_terms = set(terms(re.sub(r"\[\d+\]", " ", answer)))
+            support = len(answer_terms & set(terms(context))) / len(answer_terms) if answer_terms else 0.0
+            label = "supported by" if support >= 0.8 else "only partly supported by"
+            reason = f"{support:.0%} of the answer's content words are {label} the context."
+            value = support
+        else:  # relevance: does the answer address the question
+            value = min(1.0, _overlap(set(terms(question)), answer) * 1.5)
+            reason = f"The answer covers {value:.0%} of the question's key terms (scaled)."
+        if "don't know" in answer.lower():
+            value, reason = 0.0, "The answer declines to answer."
+        return json.dumps({"score": max(1, min(5, round(1 + 4 * value))), "reason": reason})
+
+    # ---------------------------------------------------------------- rerank
+    def _rerank(self, user: str) -> str:
+        query = set(terms(_section(user, "Question")))
+        passages = _CONTEXT_BLOCK.findall(_section(user, "Passages"))
+        ranked = sorted(passages, key=lambda p: (-_overlap(query, p[1]), int(p[0])))
+        return json.dumps([int(number) for number, _ in ranked])
+
+
+# ------------------------------------------------------------------ factory
+def available_providers() -> list[dict[str, Any]]:
+    """Providers the UI may offer, with whether each is configured."""
+    return [
+        {
+            "id": "nvidia",
+            "label": "NVIDIA API Catalog",
+            "configured": bool(os.environ.get("NVIDIA_API_KEY")),
+            "model": os.environ.get("NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL,
+        },
+        {
+            "id": "openai",
+            "label": "OpenAI-compatible endpoint",
+            "configured": bool(os.environ.get("OPENAI_API_KEY")),
+            "model": os.environ.get("OPENAI_MODEL") or OPENAI_DEFAULT_MODEL,
+        },
+        {"id": "mock", "label": "Offline mock model", "configured": True, "model": "mock-extractive"},
+    ]
+
+
+def default_provider() -> str:
+    chosen = os.environ.get("LLM_PROVIDER", "auto").lower()
+    if chosen != "auto":
+        return chosen
+    return next(p["id"] for p in available_providers() if p["configured"])
+
+
+def get_llm(provider: str | None = None, model: str | None = None) -> LLM:
+    provider = (provider or default_provider()).lower()
+    model = model or os.environ.get("LLM_MODEL") or None
+    if provider == "mock":
+        return MockLLM()
+    if provider == "nvidia":
+        key = os.environ.get("NVIDIA_API_KEY")
+        if not key:
+            raise LLMError("NVIDIA_API_KEY is not set")
+        return OpenAICompatibleLLM(
+            base_url=os.environ.get("NVIDIA_BASE_URL", NVIDIA_BASE_URL),
+            api_key=key,
+            model=model or os.environ.get("NVIDIA_MODEL") or NVIDIA_DEFAULT_MODEL,
+            provider="nvidia",
+        )
+    if provider == "openai":
+        key = os.environ.get("OPENAI_API_KEY")
+        if not key:
+            raise LLMError("OPENAI_API_KEY is not set")
+        return OpenAICompatibleLLM(
+            base_url=os.environ.get("OPENAI_BASE_URL", OPENAI_BASE_URL),
+            api_key=key,
+            model=model or os.environ.get("OPENAI_MODEL") or OPENAI_DEFAULT_MODEL,
+            provider="openai",
+        )
+    raise LLMError(f"unknown provider: {provider}")
+
+
+def parse_json(text: str) -> Any:
+    """Pull the first JSON object or array out of a model reply."""
+    text = re.sub(r"^```(?:json)?|```$", "", text.strip(), flags=re.M).strip()
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError:
+        pass
+    decoder = json.JSONDecoder()
+    for match in re.finditer(r"[\[{]", text):
+        try:
+            return decoder.raw_decode(text[match.start() :])[0]
+        except json.JSONDecodeError:
+            continue
+    raise ValueError(f"no JSON found in model reply: {text[:120]!r}")
