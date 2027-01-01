@@ -60,7 +60,7 @@ export OPENAI_EMBED_MODEL=nomic-embed-text
 
 ## The mock model
 
-Always available, needs no key and gives the same output every time. It copies sentences from retrieved text instead of reasoning; see the [AI engineering guide](ai-engineering.md#the-mock-model). Force it with `LLM_PROVIDER=mock`.
+Always available, needs no key and gives the same output every time. It copies sentences from retrieved text instead of reasoning; see the [AI engineering guide](ai-engineering.md#the-mock-model). Force it with `LLM_PROVIDER=mock`. For the AI interviewer and code coach it follows a script and grades by simple rules, so use a real model when you want real feedback.
 
 ## Embeddings
 

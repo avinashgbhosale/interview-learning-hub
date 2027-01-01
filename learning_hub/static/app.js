@@ -218,6 +218,31 @@ route("/dsa/p/([^/]+)", async (id) => {
     return out;
   }, "Running tests…"));
 
+  const config = await aiConfig();
+  const provider = providerPicker(config);
+  const coachOut = h("div", { "aria-live": "polite" });
+  let hintsGiven = 0;
+  const section = (title, items) => (items && items.length ? [h("h4", {}, title), list(items)] : null);
+  const review = h("button", {}, "Review my code");
+  review.addEventListener("click", () => run(review, coachOut, async () => {
+    const r = await api(`/api/dsa/problems/${id}/review`, { body: { code: editor.value, provider: provider.value } });
+    if (!r.parsed) return [h("p", { style: "white-space:pre-wrap" }, r.summary), h("p", { class: "muted small" }, r.model)];
+    return [
+      h("p", {}, r.summary),
+      h("table", {}, h("tbody", {},
+        h("tr", {}, h("th", {}, "Time"), h("td", {}, r.time || "–")),
+        h("tr", {}, h("th", {}, "Space"), h("td", {}, r.space || "–")))),
+      section("Issues", r.issues), section("Suggestions", r.suggestions),
+      h("p", { class: "muted small" }, `Reviewed by ${r.model}. The review does not count as an attempt.`),
+    ];
+  }, "Running and reviewing…"));
+  const hintButton = h("button", {}, "Hint for my code");
+  hintButton.addEventListener("click", () => run(hintButton, coachOut, async () => {
+    const r = await api(`/api/dsa/problems/${id}/hint`, { body: { code: editor.value, given: hintsGiven, provider: provider.value } });
+    hintsGiven = r.given;
+    return [notice("info", r.hint), h("p", { class: "muted small" }, `Hint ${r.given} from ${r.model}.`)];
+  }, "Thinking…"));
+
   const solution = h("div");
   const reveal = h("button", {}, p.solution_viewed ? "Show solution" : "Reveal solution");
   reveal.addEventListener("click", () => run(reveal, solution, async () => {
@@ -245,7 +270,11 @@ route("/dsa/p/([^/]+)", async (id) => {
       h("div", {},
         h("div", { class: "panel" }, editor,
           h("div", { class: "row spread", style: "margin-top:10px" }, h("div", { class: "row" }, submit, reset), h("span", { class: "muted small" }, "Ctrl+Enter to run"))),
-        results)),
+        results,
+        h("div", { class: "panel", id: "coach" }, h("h3", { style: "margin-top:0" }, "AI coach"),
+          h("p", { class: "muted small" }, "Get a review of the code in the editor (complexity, issues, suggestions) or a hint that does not give the answer away."),
+          h("div", { class: "row" }, review, hintButton, field("Model", provider)),
+          h("div", { style: "margin-top:10px" }, coachOut)))),
   ];
 });
 
@@ -406,6 +435,96 @@ route("/design/mock/([^/]+)", async (id) => {
         h("div", { class: "panel" }, h("h3", { style: "margin-top:0" }, "Afterwards: what did you cover?"), boxes.map(([, label]) => label),
           h("div", { style: "margin-top:10px" }, score), h("div", { style: "margin-top:10px" }, result)),
         h("div", { class: "panel" }, h("h3", { style: "margin-top:0" }, "Follow-ups an interviewer may ask"), list(m.follow_ups)))),
+  ];
+});
+
+route("/design/interview/([^/]+)", async (id) => {
+  const [m, config] = await Promise.all([api(`/api/sysdesign/cases/${id}/mock`), aiConfig()]);
+  const provider = providerPicker(config);
+  const history = [];
+  let maxTurns = 12;
+  const log = h("div", { class: "chat", role: "log", "aria-live": "polite" });
+  const status = h("div", { "aria-live": "polite" });
+  const feedback = h("div", { "aria-live": "polite" });
+  const answer = h("textarea", { rows: 5, placeholder: "Type your answer. Ctrl+Enter to send.", "aria-label": "Your answer", disabled: true });
+  const send = h("button", { class: "primary", disabled: true }, "Send answer");
+  const finish = h("button", { disabled: true }, "End interview and get feedback");
+  const start = h("button", { class: "primary" }, "Start interview");
+  const counter = h("span", { class: "muted small" });
+  const bubble = (turn) => h("div", { class: `bubble ${turn.role}` },
+    h("div", { class: "small muted" }, turn.role === "interviewer" ? "Interviewer" : "You"), h("p", {}, turn.text));
+  const push = (role, text) => {
+    const turn = { role, text };
+    history.push(turn);
+    log.append(bubble(turn));
+    log.scrollTop = log.scrollHeight;
+    const answered = history.filter((t) => t.role === "candidate").length;
+    counter.textContent = `${answered} of up to ${maxTurns} answers`;
+    finish.disabled = answered === 0;
+  };
+  const ask = async () => {
+    answer.disabled = send.disabled = true;
+    fill(status, spinner("The interviewer is thinking…"));
+    try {
+      const r = await api(`/api/sysdesign/cases/${id}/interview`, { body: { history, provider: provider.value } });
+      maxTurns = r.max_turns;
+      push("interviewer", r.message);
+      fill(status);
+      if (r.done) return finish.click();
+      answer.disabled = send.disabled = false;
+      answer.focus();
+    } catch (error) {
+      const retry = h("button", {}, "Try again");
+      retry.addEventListener("click", ask);
+      fill(status, notice("bad", error.message), retry);
+    }
+  };
+  start.addEventListener("click", () => { start.hidden = true; provider.disabled = true; ask(); });
+  send.addEventListener("click", () => {
+    const text = answer.value.trim();
+    if (!text) return fill(status, notice("warn", "Write an answer first."));
+    answer.value = "";
+    push("candidate", text);
+    ask();
+  });
+  answer.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send.click(); });
+  finish.addEventListener("click", async () => {
+    answer.disabled = send.disabled = true;
+    await run(finish, feedback, async () => {
+      const r = await api(`/api/sysdesign/cases/${id}/interview/feedback`, { body: { history, provider: provider.value } });
+      if (!r.parsed) return [h("h2", {}, "Feedback"), h("p", { style: "white-space:pre-wrap" }, r.summary)];
+      const section = (title, items) => (items.length ? [h("h3", {}, title), list(items)] : null);
+      return [
+        h("h2", {}, "Feedback"),
+        notice(r.overall >= 4 ? "good" : "warn", `${r.verdict} (${r.overall} of 5). ${r.score} of ${r.total} checklist points covered.`),
+        h("p", {}, r.summary),
+        h("div", { class: "panel tablewrap" }, h("table", {},
+          h("thead", {}, h("tr", {}, ["Phase", "Score", "Comment"].map((t) => h("th", {}, t)))),
+          h("tbody", {}, r.phases.map((p) => h("tr", {}, h("td", {}, p.title), h("td", {}, `${p.score} / 5`), h("td", {}, p.comment)))))),
+        section("Strengths", r.strengths), section("Improve next time", r.improvements),
+        section("Checklist points you covered", r.covered), section("Checklist points you missed", r.missed),
+        h("p", {}, h("a", { href: `#/design/case/${id}` }, "Compare with the worked design")),
+        h("p", { class: "muted small" }, `Graded by ${r.model}. Saved to your mock interview history.`),
+      ];
+    }, "Writing feedback…");
+    finish.hidden = send.hidden = answer.hidden = true;
+  });
+  return [
+    crumbs({ href: "#/design", text: "System design" }, { href: `#/design/case/${id}`, text: m.title }, { text: "AI interviewer" }),
+    h("h1", {}, `AI interviewer: ${m.title}`),
+    config.default_provider === "mock"
+      ? notice("info", "Running on the offline mock model: it walks through the phases in order and grades by keywords and answer length. Set NVIDIA_API_KEY or OPENAI_API_KEY and restart for an interviewer that reacts to what you say.")
+      : null,
+    h("div", { class: "split" },
+      h("div", {},
+        h("div", { class: "panel" }, log, status, answer,
+          h("div", { class: "row spread", style: "margin-top:10px" }, h("div", { class: "row" }, start, send, finish), counter))),
+      h("div", {},
+        h("div", { class: "panel" }, field("Model", provider),
+          h("p", { class: "muted small" }, "The interviewer asks one question at a time and will not give the answer away. End the interview at any point to get feedback per phase.")),
+        h("div", { class: "panel" }, h("h3", { style: "margin-top:0" }, "Phases"),
+          m.phases.map((p) => h("div", { class: "phase" }, h("strong", {}, `${p.title} `), h("span", { class: "muted small" }, `${p.minutes} min`)))))),
+    feedback,
   ];
 });
 

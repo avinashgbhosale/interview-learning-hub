@@ -275,6 +275,118 @@ class MockLLM:
             value, reason = 0.0, "The answer declines to answer."
         return json.dumps({"score": max(1, min(5, round(1 + 4 * value))), "reason": reason})
 
+    # ----------------------------------------------------------- interviewer
+    def _interviewer(self, user: str) -> str:
+        phases = [line.split(" - ", 1) for line in _section(user, "Phases").splitlines() if " - " in line]
+        follow_ups = [line[2:] for line in _section(user, "Follow-ups").splitlines() if line.startswith("- ")]
+        answers = re.findall(r"^Candidate: (.*)$", user, re.M)
+        answered = sum(1 for answer in answers if len(answer.split()) >= 8)  # short answers do not advance
+        if len(answers[-1].split()) < 8:
+            return "Can you go a level deeper on that? Give me concrete numbers or name the component you would use."
+        if answered < len(phases):  # the opening question covered phase 1
+            title, prompt = phases[answered]
+            name = re.sub(r"^\d+\.\s*", "", title).lower()
+            return f"Let's move on to {name}. {prompt}"
+        extra = answered - len(phases)
+        if extra < len(follow_ups):
+            return follow_ups[extra]
+        return "What would you monitor in production, and what is the first thing that breaks at ten times the load?"
+
+    def _feedback(self, user: str) -> str:
+        phases = [line for line in _section(user, "Phases").splitlines() if line.strip()]
+        checklist = re.findall(r"^(\d+)\. (.*)$", _section(user, "Checklist"), re.M)
+        answers = re.findall(r"^Candidate: (.*)$", user, re.M)
+        answers = [a for a in answers if len(a.split()) >= 8] or answers  # mirror the interviewer's pacing
+        said = set(terms(" ".join(answers)))
+        covered = [int(n) for n, item in checklist if _overlap(set(terms(item)), " ".join(answers)) >= 0.5]
+        rows = []
+        for index, title in enumerate(phases):
+            words = len(answers[index].split()) if index < len(answers) else 0
+            score = 1 if words == 0 else 2 if words < 15 else 3 if words < 40 else 4 if words < 80 else 5
+            comment = (
+                "Not discussed."
+                if words == 0
+                else "Too brief; state assumptions and numbers."
+                if score <= 2
+                else "Reasonable coverage; add trade-offs to go further."
+                if score == 3
+                else "Detailed answer."
+            )
+            rows.append({"title": title, "score": score, "comment": comment})
+        ratio = len(covered) / len(checklist) if checklist else 0.0
+        depth = sum(r["score"] for r in rows) / (5 * len(rows)) if rows else 0.0
+        overall = max(1, min(5, round(1 + 4 * (0.6 * ratio + 0.4 * depth))))
+        numbers = bool(re.search(r"\d", " ".join(answers)))
+        strengths = []
+        if numbers:
+            strengths.append("You backed claims with numbers.")
+        if len(answers) >= len(phases):
+            strengths.append("You worked through every phase.")
+        if said & {"tradeoff", "trade", "versus", "instead", "because"}:
+            strengths.append("You explained why you chose one option over another.")
+        improvements = [f"Cover: {item}" for n, item in checklist if int(n) not in covered][:4]
+        if not numbers:
+            improvements.insert(0, "Quantify: give QPS, storage and latency estimates.")
+        return json.dumps(
+            {
+                "overall": overall,
+                "summary": f"You covered {len(covered)} of {len(checklist)} checklist points across {len(answers)} answers. "
+                "This offline mock model grades by keyword overlap and answer length; use a real model for nuanced feedback.",
+                "phases": rows,
+                "covered": covered,
+                "strengths": strengths or ["You attempted the problem."],
+                "improvements": improvements or ["Go deeper on failure modes and monitoring."],
+            }
+        )
+
+    # ------------------------------------------------------------ code coach
+    def _review(self, user: str) -> str:
+        from .coach import static_review  # local import: coach imports this module
+
+        code = (re.search(r"```python\n(.*?)```", user, re.S) or [None, ""])[1]
+        shape = static_review(code)
+        result = _section(user, "Test result")
+        status = result.split(":", 1)[0]
+        reference = _section(user, "Reference complexity")
+        issues = list(shape["notes"]) if status != "passed" else []
+        if status == "failed":
+            issues.insert(
+                0,
+                "Some tests fail. Trace the first failing test by hand and check empty input, one element and duplicates.",
+            )
+        elif status == "timeout":
+            issues.insert(
+                0, "The run hit the time limit: look for a loop whose condition never changes or an exponential search."
+            )
+        elif status in {"error", "crash"}:
+            issues.insert(0, "The code raised an error before finishing; read the last line of the traceback first.")
+        suggestions = [f"Compare with the reference complexity: {reference}"] if reference else []
+        if status == "passed":
+            suggestions += [str(note) for note in shape["notes"]]
+            suggestions.append("Say the complexity out loud and name one edge case you handled.")
+        summary = {
+            "passed": "All tests pass.",
+            "failed": "The approach runs but gives wrong answers on some tests.",
+            "timeout": "The submission is too slow or does not terminate.",
+        }.get(status, "The submission does not run to completion.")
+        return json.dumps(
+            {
+                "summary": summary
+                + " Complexity below is estimated from the code's structure by the offline mock model.",
+                "time": shape["time"],
+                "space": shape["space"],
+                "issues": issues,
+                "suggestions": suggestions,
+            }
+        )
+
+    def _hint(self, user: str) -> str:
+        hints = re.findall(r"^\d+\. (.*)$", _section(user, "Author hints"), re.M)
+        given = int((re.search(r"Hints already given: (\d+)", user) or [0, 0])[1])
+        if given < len(hints):
+            return hints[given]
+        return "You have seen every hint. Trace the first failing test by hand, line by line, before revealing the solution."
+
     # ---------------------------------------------------------------- rerank
     def _rerank(self, user: str) -> str:
         query = set(terms(_section(user, "Question")))
