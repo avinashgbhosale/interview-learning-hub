@@ -52,16 +52,16 @@ class MockBody(BaseModel):
 
 
 class EstimateBody(BaseModel):
-    daily_active_users: float = 10_000_000
-    writes_per_user_per_day: float = 2
-    reads_per_user_per_day: float = 20
-    avg_object_bytes: float = 1_000
-    avg_response_bytes: float = 2_000
-    retention_years: float = 5
-    replication_factor: float = 3
-    peak_factor: float = 3
-    cache_hot_fraction: float = Field(0.2, le=1)
-    qps_per_server: float = 1_000
+    daily_active_users: float = Field(10_000_000, ge=0, le=1e12)
+    writes_per_user_per_day: float = Field(2, ge=0, le=1e6)
+    reads_per_user_per_day: float = Field(20, ge=0, le=1e6)
+    avg_object_bytes: float = Field(1_000, ge=0, le=1e12)
+    avg_response_bytes: float = Field(2_000, ge=0, le=1e12)
+    retention_years: float = Field(5, ge=0, le=100)
+    replication_factor: float = Field(3, ge=1, le=20)
+    peak_factor: float = Field(3, ge=1, le=1000)
+    cache_hot_fraction: float = Field(0.2, ge=0, le=1)
+    qps_per_server: float = Field(1_000, gt=0, le=1e9)
 
 
 class ConfigBody(BaseModel):

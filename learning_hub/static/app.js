@@ -19,6 +19,13 @@ function h(tag, attrs, ...children) {
   return el;
 }
 
+// Replace an element's content; accepts nodes, strings and nested arrays of them.
+function fill(el, ...children) {
+  el.replaceChildren(...children.flat(Infinity)
+    .filter((child) => child !== null && child !== undefined && child !== false)
+    .map((child) => (child.nodeType ? child : document.createTextNode(String(child)))));
+}
+
 async function api(path, options = {}) {
   const init = { method: options.method || "GET", headers: {} };
   if (options.body !== undefined) {
@@ -59,12 +66,12 @@ function select(options, value, attrs) {
 /** Run an async action from a button: disable it, show progress in `target`, surface errors. */
 async function run(button, target, work, busyText) {
   button.disabled = true;
-  target.replaceChildren(spinner(busyText));
+  fill(target, spinner(busyText));
   try {
     const result = await work();
-    target.replaceChildren(...[result].flat().filter(Boolean));
+    fill(target, ...[result].flat().filter(Boolean));
   } catch (error) {
-    target.replaceChildren(notice("bad", error.message));
+    fill(target, notice("bad", error.message));
   } finally {
     button.disabled = false;
   }
@@ -100,18 +107,18 @@ async function render() {
   for (const [pattern, handler] of routes) {
     const match = path.match(pattern);
     if (!match) continue;
-    view.replaceChildren(spinner("Loading…"));
+    fill(view, spinner("Loading…"));
     try {
-      const content = await handler(...match.slice(1).map(decodeURIComponent));
+      const content = await handler(...match.slice(1).map((part) => (part === undefined ? "" : decodeURIComponent(part))));
       if ((location.hash.replace(/^#/, "") || "/") !== path) return; // navigated away meanwhile
-      view.replaceChildren(...[content].flat().filter(Boolean));
+      fill(view, content);
       window.scrollTo(0, 0);
     } catch (error) {
-      view.replaceChildren(notice("bad", error.message), h("a", { href: "#/" }, "Back to dashboard"));
+      fill(view, notice("bad", error.message), h("a", { href: "#/" }, "Back to dashboard"));
     }
     return;
   }
-  view.replaceChildren(h("h1", {}, "Page not found"), h("a", { href: "#/" }, "Back to dashboard"));
+  fill(view, h("h1", {}, "Page not found"), h("a", { href: "#/" }, "Back to dashboard"));
 }
 window.addEventListener("hashchange", render);
 
@@ -157,7 +164,7 @@ route("/dsa(?:\\?topic=(.*))?", async (initialTopic) => {
       (!state.topic || p.topic === state.topic) && (!state.difficulty || p.difficulty === state.difficulty) &&
       (!state.status || (state.status === "solved" ? p.solved : state.status === "attempted" ? p.attempts && !p.solved : !p.attempts)));
     count.textContent = `${rows.length} of ${data.problems.length} problems`;
-    body.replaceChildren(...rows.map((p) => h("tr", {},
+    fill(body, ...rows.map((p) => h("tr", {},
       h("td", {}, h("a", { href: `#/dsa/p/${p.id}` }, p.title)),
       h("td", {}, p.topic),
       h("td", {}, tag(p.difficulty, p.difficulty)),
@@ -196,7 +203,7 @@ route("/dsa/p/([^/]+)", async (id) => {
   const submit = h("button", { class: "primary" }, "Run tests");
   submit.addEventListener("click", () => run(submit, results, async () => {
     const r = await api(`/api/dsa/problems/${id}/submit`, { body: { code: editor.value } });
-    if (r.passed) status.replaceChildren(tag("Solved", "good"));
+    if (r.passed) fill(status, tag("Solved", "good"));
     const out = [notice(r.passed ? "good" : "bad",
       r.passed ? `All ${r.total} tests passed in ${r.seconds}s. Added to your review queue.`
         : r.error ? `${r.status === "timeout" ? "Time limit exceeded" : "Your code raised an error"}.` : `${r.passed_count} of ${r.total} tests passed.`)];
@@ -252,9 +259,9 @@ route("/dsa/review", async () => {
         const button = h("button", {}, grade[0].toUpperCase() + grade.slice(1));
         button.addEventListener("click", async () => {
           try {
-            const r = await api(`/api/dsa/review/${item.id}`, { body: { grade } });
-            cell.replaceChildren(h("span", { class: "muted" }, `Next review ${r.due_date}`));
-          } catch (error) { cell.replaceChildren(notice("bad", error.message)); }
+            await api(`/api/dsa/review/${item.id}`, { body: { grade } });
+            render();
+          } catch (error) { fill(cell, notice("bad", error.message)); }
         });
         return button;
       })));
@@ -539,11 +546,11 @@ route("/ai/rag", async () => {
   const docMessage = h("div", { "aria-live": "polite" });
   const loadDocs = async () => {
     const items = await api("/api/ai/documents");
-    docs.replaceChildren(...items.map((d) => {
+    fill(docs, ...items.map((d) => {
       const remove = h("button", { class: "link small", "aria-label": `Remove ${d.title}` }, "Remove");
       remove.addEventListener("click", async () => {
         try { await api(`/api/ai/documents/${encodeURIComponent(d.id)}`, { method: "DELETE" }); await loadDocs(); }
-        catch (error) { docMessage.replaceChildren(notice("bad", error.message)); }
+        catch (error) { fill(docMessage, notice("bad", error.message)); }
       });
       return h("div", { class: "row spread small", style: "padding:3px 0" }, h("span", {}, d.title, " ", h("span", { class: "muted" }, `${d.characters} chars`)), remove);
     }));
@@ -554,12 +561,12 @@ route("/ai/rag", async () => {
   file.addEventListener("change", async () => {
     const chosen = file.files[0];
     if (!chosen) return;
-    docMessage.replaceChildren(spinner("Indexing…"));
+    fill(docMessage, spinner("Indexing…"));
     try {
       await api(`/api/ai/documents/${encodeURIComponent(chosen.name)}`, { method: "PUT", body: chosen, raw: true });
-      docMessage.replaceChildren(notice("good", `Added ${chosen.name}.`));
+      fill(docMessage, notice("good", `Added ${chosen.name}.`));
       await loadDocs();
-    } catch (error) { docMessage.replaceChildren(notice("bad", error.message)); }
+    } catch (error) { fill(docMessage, notice("bad", error.message)); }
     file.value = "";
   });
 
@@ -670,7 +677,7 @@ route("/ai/evals", async () => {
   const limit = h("input", { type: "number", min: 1, max: golden.length, value: golden.length, style: "width:80px" });
   const out = h("div", { "aria-live": "polite" });
   const past = h("div");
-  const drawHistory = (items) => past.replaceChildren(...(items.length ? [metricsTable(items)] : [h("p", { class: "muted" }, "No saved runs yet.")]));
+  const drawHistory = (items) => fill(past, ...(items.length ? [metricsTable(items)] : [h("p", { class: "muted" }, "No saved runs yet.")]));
   drawHistory(history);
   const go = h("button", { class: "primary" }, "Run evaluation");
   go.addEventListener("click", () => run(go, out, async () => {

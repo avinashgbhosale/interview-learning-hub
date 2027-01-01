@@ -173,3 +173,9 @@ def test_eval_endpoint_saves_experiments(client):
     assert client.post("/api/ai/evals/run", json={"configs": []}).status_code == 422
     client.delete("/api/ai/evals/experiments")
     assert client.get("/api/ai/evals/experiments").json() == []
+
+
+def test_estimator_rejects_out_of_range_input(client):
+    assert client.post("/api/sysdesign/estimate", json={"daily_active_users": 1e308}).status_code == 422
+    assert client.post("/api/sysdesign/estimate", json={"daily_active_users": -1}).status_code == 422
+    assert client.post("/api/sysdesign/estimate", json={"daily_active_users": 0}).status_code == 200
