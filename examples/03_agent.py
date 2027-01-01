@@ -1,6 +1,8 @@
 """Run the ReAct agent and print its trace, then the plan-and-execute variant.
 
 Run:  python examples/03_agent.py
+
+To learn how the loop is built, see 06_build_an_agent.py; for giving it context, 07_agent_context.py.
 """
 
 from learning_hub.ai.agent import Agent, PlanAndExecute

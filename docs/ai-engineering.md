@@ -81,6 +81,76 @@ Safety choices worth explaining in an interview:
 - The `python` tool uses the same resource-limited subprocess as the DSA judge.
 - A stop sequence prevents the model from writing its own observations.
 
+### Build one yourself
+
+`examples/06_build_an_agent.py` builds an agent in four steps: the bare loop with one tool, your own
+tools, failure handling, and the `Agent` class. The points it makes:
+
+- **The description is the tool's interface.** It is all the model knows, so state what the tool does,
+  what the input looks like and what comes back.
+- **Validate tool input.** The model writes it, so treat it like user input.
+- **Return errors as text.** `Agent.run` turns exceptions, unknown tool names and badly formatted replies
+  into observations, so the model can recover instead of the program crashing.
+- **Always cap the steps.** `max_steps` is what stops a confused agent from looping and spending money.
+
+### Giving an agent context
+
+A model knows only what is in its prompt, so most of the work of making an agent useful is deciding what
+goes in. `examples/07_agent_context.py` shows each kind, using `learning_hub/ai/context.py`.
+
+| Kind of context | How to provide it | Use it for |
+| --- | --- | --- |
+| Instructions | System prompt, or an `Instructions` section | Role, rules, output format |
+| Facts about the user or task | `Agent(..., context=...)` | Small, always-relevant data |
+| Knowledge base | A search tool (`search_docs`) | Anything too big to inline |
+| Conversation | `ConversationMemory.render()` | Follow-up questions |
+| Long-term memory | `NoteStore` loaded at session start | Preferences, earlier decisions |
+| Tool results | Observations appended by the loop | What the agent just found out |
+
+```python
+from learning_hub.ai.agent import Agent
+from learning_hub.ai.context import ContextBuilder, ConversationMemory
+from learning_hub.ai.llm import get_llm
+from learning_hub.ai.rag import RagPipeline
+from learning_hub.ai.tools import build_tools
+
+memory = ConversationMemory(keep_last=4)
+memory.add("user", "My deployment region is Frankfurt.")
+
+context = (
+    ContextBuilder(budget=800)  # tokens, estimated at four characters each
+    .add("Instructions", "Answer in one sentence.", priority=3)
+    .add("Customer", "The customer is on the Team plan and it renews on 1 April.", priority=2)
+    .add("Conversation", memory.render(), priority=1)
+    .build()
+)
+agent = Agent(get_llm(), build_tools(RagPipeline()), context=context)
+print(agent.run("Which plan is the customer on?").answer)  # answered from context, no tool call
+```
+
+`context` can be set on the agent or passed per call with `agent.run(question, context=...)`. It is placed
+in the user message as a `Context:` section ahead of the question.
+
+Guidelines:
+
+- **Inline what is small and always needed; put the rest behind a tool.** Retrieval on demand keeps the
+  prompt short and the agent decides when it needs more.
+- **Set a budget and priorities.** `ContextBuilder` packs sections from the highest priority down, trims
+  the first that does not fit and drops the rest; `report()` shows what was cut. More context is not
+  better: irrelevant text costs tokens and distracts the model.
+- **Compact history.** `ConversationMemory` keeps recent turns verbatim and shortens older ones. The
+  default keeps each turn's first sentence; pass `compact=` to summarise with a model instead.
+- **Separate trusted from untrusted text.** Instructions you wrote are trusted. Retrieved pages, uploads
+  and tool output are not and may contain prompt injection. Wrap them with `untrusted(text, source)` and
+  do not give an agent that reads them tools that can cause harm without confirmation. Fencing lowers the
+  risk; it does not remove it.
+- **Keep the layout stable.** Fixed instructions first, changing content last, so provider prompt caches
+  can reuse the prefix.
+
+The offline mock model answers from context by picking the line that best matches the question. It shows
+the mechanics; it does not follow instructions such as "answer in one sentence" and it is not a test of
+resistance to prompt injection. Use a real provider for that.
+
 ## Evals
 
 ```python
