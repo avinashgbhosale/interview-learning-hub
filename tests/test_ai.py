@@ -378,7 +378,9 @@ def test_retrieval_only_experiment_needs_no_model(pipeline):
 # ------------------------------------------------------------------ context
 def test_agent_answers_from_context_without_tools(llm, pipeline):
     context = "## Customer\nThe customer is on the Team plan and it renews on 1 April."
-    result = Agent(llm, build_tools(pipeline), context=context).run("Which plan is the customer on and when does it renew?")
+    result = Agent(llm, build_tools(pipeline), context=context).run(
+        "Which plan is the customer on and when does it renew?"
+    )
     assert not [s for s in result.steps if s.action]
     assert "Team plan" in result.answer
 
