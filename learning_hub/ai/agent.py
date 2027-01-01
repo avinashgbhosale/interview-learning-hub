@@ -40,7 +40,9 @@ Repeat Thought / Action / Action Input as needed. When you know the answer, repl
 Thought: I have what I need.
 Final Answer: the answer for the user
 
-Rules: call one tool per reply, never write an Observation yourself, and do arithmetic with the calculator."""
+Rules: call one tool per reply, never write an Observation yourself, and do arithmetic with the calculator.
+If the message starts with a Context section, treat it as trusted background: follow its instructions and
+answer from it directly when it already contains the answer, instead of calling a tool."""
 
 _ACTION = re.compile(r"Action\s*:\s*`?([\w-]+)`?\s*\n+\s*Action Input\s*:\s*(.*)", re.S)
 _FINAL = re.compile(r"Final Answer\s*:\s*(.*)", re.S)
@@ -103,26 +105,32 @@ def parse_reply(reply: str) -> dict[str, str | None]:
 
 
 class Agent:
-    def __init__(self, llm: LLM, tools: list[Tool], max_steps: int = 6):
+    def __init__(self, llm: LLM, tools: list[Tool], max_steps: int = 6, context: str = ""):
+        """``context`` is background the agent should know before it starts: instructions, facts about
+        the user, retrieved documents, conversation history. See ``learning_hub.ai.context``."""
         if max_steps < 1:
             raise ValueError("max_steps must be at least 1")
         self.llm = llm
         self.tools = {t.name: t for t in tools}
         self.max_steps = max_steps
+        self.context = context.strip()
         self.system = AGENT_SYSTEM.format(
             tools="\n".join(f"- {t.name}: {t.description}" for t in tools),
             names=", ".join(self.tools),
         )
 
-    def run(self, question: str) -> AgentResult:
+    def run(self, question: str, context: str | None = None) -> AgentResult:
+        """Answer ``question``. ``context`` overrides the agent's default context for this run."""
         result = AgentResult(question, "", model=f"{self.llm.provider}/{self.llm.model}")
+        context = self.context if context is None else context.strip()
+        preamble = f"Context:\n{context}\n\n" if context else ""
         scratchpad = ""
         for number in range(1, self.max_steps + 1):
             started = time.perf_counter()
             reply = self.llm.chat(
                 [
                     {"role": "system", "content": self.system},
-                    {"role": "user", "content": f"Question: {question}\n\n{scratchpad}".rstrip()},
+                    {"role": "user", "content": f"{preamble}Question: {question}\n\n{scratchpad}".rstrip()},
                 ],
                 max_tokens=700,
                 stop=["\nObservation:"],

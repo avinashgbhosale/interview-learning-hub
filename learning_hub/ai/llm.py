@@ -212,7 +212,21 @@ class MockLLM:
         )
         wants_docs = len([t for t in terms(question_text) if not t.isdigit()]) >= 3 and not wants_code
 
-        if wants_docs and "search_docs" not in actions:
+        # Context handed to the agent up front: if a line of it answers the question, no search is needed.
+        known = ""
+        if wants_docs:
+            query = set(terms(question_text))
+            lines = [
+                re.sub(r"^(?:user|assistant)\s*:\s*", "", s.lstrip("- ").strip())
+                for line in _section(user, "Context").splitlines()
+                for s in sentences(line)
+                if not line.startswith("#")
+            ]
+            known = max(lines, key=lambda s: _overlap(query, s), default="")
+            if _overlap(query, known) < 0.5:
+                known = ""
+
+        if wants_docs and not known and "search_docs" not in actions:
             return (
                 "Thought: I should look this up in the documents first.\n"
                 f"Action: search_docs\nAction Input: {question_text.strip()}"
@@ -226,25 +240,26 @@ class MockLLM:
             code = re.search(r"```(?:python)?\n(.*?)```", question, re.S)
             snippet = code.group(1).strip() if code else "print(sum(range(1, 11)))"
             return f"Thought: I will run code for this.\nAction: python\nAction Input: {snippet}"
-        if not observations:
+        if not observations and not known:
             return (
                 "Thought: I can answer directly.\nFinal Answer: I could not find a tool that helps with this question."
             )
 
-        parts = []
+        parts = [known] if known else []
         for action, observation in zip(actions, observations, strict=False):
             observation = observation.strip()
             if action == "search_docs":
                 query = set(terms(question_text))
-                best = max(sentences(observation), key=lambda s: _overlap(query, s), default="")
-                best = re.sub(r"^\[\d+\]\s*(\([^)]*\)\s*)?", "", best)
+                cleaned = [re.sub(r"^\[\d+\]\s*(\([^)]*\)\s*)?", "", s) for s in sentences(observation)]
+                best = max((s for s in cleaned if not s.startswith("#")), key=lambda s: _overlap(query, s), default="")
                 if best:
                     parts.append(best)
             elif action == "calculator":
                 parts.append(f"The calculation gives {observation}.")
             else:
                 parts.append(f"The code printed: {observation}")
-        return "Thought: I have what I need.\nFinal Answer: " + " ".join(parts)
+        thought = "The context already answers this." if known and not observations else "I have what I need."
+        return f"Thought: {thought}\nFinal Answer: " + " ".join(parts)
 
     # ------------------------------------------------------------------ plan
     def _plan(self, user: str) -> str:

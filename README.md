@@ -50,7 +50,9 @@ python examples/01_dsa_runner.py      # judge solutions against hidden tests
 python examples/02_rag_pipeline.py    # chunk, retrieve, answer with citations
 python examples/03_agent.py           # ReAct trace, step limit, plan-and-execute
 python examples/04_evals.py           # compare RAG configurations on a golden set
-python examples/05_system_design.py   # estimator and a case study
+python examples/05_system_design.py
+python examples/06_build_an_agent.py     # an agent from a bare loop up: tools, failures, step limit
+python examples/07_agent_context.py      # giving an agent context: facts, retrieval, memory, budgets   # estimator and a case study
 ```
 
 ## Documentation
