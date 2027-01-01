@@ -4,8 +4,8 @@ One app to prepare for software interviews and learn to build with LLMs:
 
 | Track | What you do |
 | --- | --- |
-| **DSA practice** | Solve 43 classic problems in the browser. Your code runs against hidden tests in a sandbox, and solved problems return on a spaced-repetition schedule. |
-| **System design** | Study 16 concepts with quizzes and 10 worked case studies, size systems with an estimator, and run timed mock interviews with a scoring checklist. |
+| **DSA practice** | Solve 43 classic problems in the browser. Your code runs against hidden tests in a sandbox, and solved problems return on a spaced-repetition schedule. An AI coach reviews your code and gives hints without the answer. |
+| **System design** | Study 16 concepts with quizzes and 10 worked case studies, size systems with an estimator, and run mock interviews: self-scored against a checklist, or with an AI interviewer that asks follow-ups and grades each phase. |
 | **AI engineering** | Four lessons and three labs where you change settings and see the effect: a RAG pipeline, a ReAct agent built from scratch, and an evaluation harness. |
 
 Everything runs offline. The AI labs use a deterministic mock model until you add an API key.
@@ -68,9 +68,13 @@ python examples/05_system_design.py   # estimator and a case study
 ```bash
 ruff check . && ruff format --check .
 pytest
+
+# browser tests (optional)
+pip install -e ".[e2e]" && playwright install chromium
+pytest tests/e2e
 ```
 
-The test suite runs every reference solution through the judge and exercises the AI stack with the mock model, so it needs no network or API key.
+The test suite runs every reference solution through the judge and exercises the AI stack with the mock model, so it needs no network or API key. The browser tests drive the real UI in headless Chromium against a throwaway database; plain `pytest` skips them when Playwright is not installed, and CI runs them in a separate job.
 
 ## Security note
 

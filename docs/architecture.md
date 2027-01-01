@@ -66,10 +66,13 @@ Interactive docs are at `/docs` while the app runs.
 | `POST /api/study/{concept\|case\|lesson}/{id}?done=` | Mark as studied |
 | `GET /api/dsa/problems`, `GET /api/dsa/problems/{id}` | List and read problems |
 | `POST /api/dsa/problems/{id}/submit` | Judge code `{code}` |
+| `POST /api/dsa/problems/{id}/review`, `POST .../hint` | AI code review and hint `{code, given?, provider?, model?}`; runs the tests, records nothing |
 | `GET /api/dsa/problems/{id}/solution` | Reveal the reference solution |
 | `GET /api/dsa/review`, `POST /api/dsa/review/{id}` | Review queue; grade `{grade}` |
 | `GET /api/sysdesign/concepts[/{id}]`, `POST .../quiz` | Concepts and quiz grading |
 | `GET /api/sysdesign/cases[/{id}]`, `GET\|POST .../mock` | Cases and mock interviews |
+| `POST /api/sysdesign/cases/{id}/interview` | Next AI interviewer question for `{history: [{role, text}], provider?, model?}` |
+| `POST /api/sysdesign/cases/{id}/interview/feedback` | Grade the transcript and save the result |
 | `POST /api/sysdesign/estimate` | Estimator |
 | `GET /api/ai/config` | Providers, embedders and default settings |
 | `GET /api/ai/lessons[/{id}]` | Lessons |
@@ -90,4 +93,4 @@ Interactive docs are at `/docs` while the app runs.
 
 ## Testing
 
-`pytest` covers every reference solution through the real judge, judge failure modes, scheduling, content integrity, each AI component with the mock model, and the HTTP API through FastAPI's test client. CI also runs the examples and builds the Docker image.
+`pytest` covers every reference solution through the real judge, judge failure modes, scheduling, content integrity, each AI component with the mock model, and the HTTP API through FastAPI's test client. `tests/e2e` drives the UI in headless Chromium (Playwright) against a real server with an empty database: every page must render without JavaScript errors, and the main flows must work. CI runs it as its own job, and also runs the examples and builds the Docker image.

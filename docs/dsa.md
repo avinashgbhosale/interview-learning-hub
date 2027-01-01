@@ -23,6 +23,15 @@ Each problem has a statement, a starter function, hints, hidden tests, a referen
 4. Stuck for 20 minutes? Open one hint. Revealing the full solution is allowed, but the problem then comes back for review sooner.
 5. After passing, say the time and space complexity out loud before reading the note.
 
+## AI coach
+
+Each problem page has an **AI coach** panel that works on the code currently in the editor:
+
+- **Review my code** runs the tests and returns a summary, time and space complexity, issues and suggestions. It does not count as an attempt and does not change your review schedule.
+- **Hint for my code** gives one hint at a time, aimed at where your code is now. It never writes the fix for you.
+
+With a real model ([providers](llm-providers.md)) the feedback is specific to your code. The offline mock model estimates complexity from the shape of the code (loop nesting, sorting, recursion, hashing) and replays the authored hints in order (the later ones are deliberately more direct), so treat its output as a rough guide. The logic is in `learning_hub/ai/coach.py`.
+
 ## The judge
 
 `learning_hub/dsa/runner.py` writes your code to a temporary directory and runs it in a child Python process with:

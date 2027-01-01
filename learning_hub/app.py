@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from . import __version__
-from .ai import lessons
+from .ai import coach, lessons
 from .ai.agent import Agent, PlanAndExecute
 from .ai.chunking import STRATEGIES
 from .ai.embeddings import available_embedders
@@ -49,6 +49,24 @@ class QuizBody(BaseModel):
 
 class MockBody(BaseModel):
     covered: list[int]
+
+
+class Turn(BaseModel):
+    role: Literal["interviewer", "candidate"]
+    text: str = Field(min_length=1, max_length=6000)
+
+
+class InterviewBody(BaseModel):
+    history: list[Turn] = Field(default_factory=list, max_length=2 * coach.MAX_TURNS + 2)
+    provider: str | None = None
+    model: str | None = None
+
+
+class CoachBody(BaseModel):
+    code: str = Field(min_length=1, max_length=MAX_CODE_CHARS)
+    given: int = Field(0, ge=0, le=50)
+    provider: str | None = None
+    model: str | None = None
 
 
 class EstimateBody(BaseModel):
@@ -232,6 +250,19 @@ def create_app(db_path: str | Path | None = None, pipeline: RagPipeline | None =
         progress.record_attempt(problem.id, result, body.code)
         return result
 
+    @app.post("/api/dsa/problems/{problem_id}/review")
+    def dsa_code_review(problem_id: str, body: CoachBody) -> dict[str, Any]:
+        """Run the code (without recording an attempt) and have the model review it."""
+        problem = problem_or_404(problem_id)
+        llm = llm_for(body.provider, body.model)
+        return coach.review_code(llm, problem, body.code, run_submission(problem, body.code))
+
+    @app.post("/api/dsa/problems/{problem_id}/hint")
+    def dsa_hint(problem_id: str, body: CoachBody) -> dict[str, Any]:
+        problem = problem_or_404(problem_id)
+        llm = llm_for(body.provider, body.model)
+        return coach.next_hint(llm, problem, body.code, run_submission(problem, body.code), body.given)
+
     @app.get("/api/dsa/problems/{problem_id}/solution")
     def dsa_solution(problem_id: str) -> dict[str, Any]:
         problem = problem_or_404(problem_id)
@@ -321,6 +352,36 @@ def create_app(db_path: str | Path | None = None, pipeline: RagPipeline | None =
             "INSERT INTO quiz_results (kind, subject, score, total, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
             ("mock", case_id, result["score"], result["total"], dumps(body.covered), now_iso()),
         )
+        return result
+
+    def case_or_404(case_id: str) -> dict[str, Any]:
+        case = cases.get_case(case_id)
+        if case is None:
+            raise HTTPException(404, "case not found")
+        return case
+
+    @app.post("/api/sysdesign/cases/{case_id}/interview")
+    def sd_interview(case_id: str, body: InterviewBody) -> dict[str, Any]:
+        """Next interviewer question for the transcript so far. The client keeps the transcript."""
+        case = case_or_404(case_id)
+        history = [turn.model_dump() for turn in body.history]
+        if history and history[-1]["role"] != "candidate":
+            raise HTTPException(422, "the last turn must be the candidate's answer")
+        llm = llm_for(body.provider, body.model)
+        return {**coach.interview_turn(llm, case, cases.FRAMEWORK, history), "max_turns": coach.MAX_TURNS}
+
+    @app.post("/api/sysdesign/cases/{case_id}/interview/feedback")
+    def sd_interview_feedback(case_id: str, body: InterviewBody) -> dict[str, Any]:
+        case = case_or_404(case_id)
+        history = [turn.model_dump() for turn in body.history]
+        if coach.candidate_turns(history) == 0:
+            raise HTTPException(422, "answer at least one question before asking for feedback")
+        result = coach.interview_feedback(llm_for(body.provider, body.model), case, cases.FRAMEWORK, history)
+        if result["parsed"]:
+            db.execute(
+                "INSERT INTO quiz_results (kind, subject, score, total, detail, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+                ("mock", case_id, result["score"], result["total"], dumps({"interviewer": result["model"]}), now_iso()),
+            )
         return result
 
     @app.post("/api/sysdesign/estimate")

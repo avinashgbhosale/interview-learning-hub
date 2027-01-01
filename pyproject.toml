@@ -19,6 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8.0", "ruff>=0.5"]
+e2e = ["pytest-playwright>=0.5"]
 
 [project.scripts]
 learning-hub = "learning_hub.__main__:main"

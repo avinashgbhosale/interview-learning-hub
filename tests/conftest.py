@@ -36,3 +36,10 @@ def llm():
 def client(tmp_path):
     with TestClient(create_app(tmp_path / "hub.db")) as test_client:
         yield test_client
+
+
+# Browser tests need the optional "e2e" extra (pip install -e ".[e2e]" && playwright install chromium).
+try:
+    import playwright  # noqa: F401
+except ImportError:
+    collect_ignore_glob = ["e2e/*"]
