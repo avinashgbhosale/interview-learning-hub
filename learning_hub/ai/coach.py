@@ -16,7 +16,7 @@ from .llm import LLM, parse_json
 MAX_TURNS = 12  # candidate answers per interview
 
 INTERVIEWER_SYSTEM = """[task:interviewer] You are a senior engineer running a system design interview.
-Ask ONE short question at a time (at most three sentences). Follow the phases in order, but react to
+Ask exactly ONE short question about ONE topic at a time (at most three sentences). Follow the phases in order, but react to
 what the candidate just said: probe vague claims, ask for numbers, and challenge risky choices.
 Never explain the solution or list what is missing; that comes in the feedback afterwards.
 Reply with the question only."""
@@ -38,8 +38,9 @@ Review their Python submission. Reply with JSON only:
 If the submission does not pass yet, point at the cause without writing the corrected code."""
 
 HINT_SYSTEM = """[task:hint] You are a coding interview coach. Give ONE hint of at most two sentences that
-moves the candidate forward from their current code. Do not write code and do not reveal the full
-approach. Prefer a question that makes them notice the problem themselves. Reply with the hint only."""
+moves the candidate forward from their current code. Do not write code. Never describe the whole
+algorithm, however many hints were already given: name at most one idea or one thing to look at.
+Prefer a question that makes them notice the problem themselves. Reply with the hint only."""
 
 VERDICTS = {5: "Strong hire", 4: "Hire", 3: "Borderline", 2: "Needs another pass", 1: "Needs another pass"}
 
@@ -57,6 +58,23 @@ def _strings(value: Any, limit: int = 6) -> list[str]:
     if not isinstance(value, list):
         return []
     return [str(v).strip() for v in value if str(v).strip()][:limit]
+
+
+def _ask_json(llm: LLM, system: str, prompt: str, required: str, max_tokens: int) -> tuple[dict[str, Any] | None, str]:
+    """Ask for a JSON object containing ``required``. Retry once, because real models sometimes
+    return an empty or cut-off reply; a cut-off reply must not be mistaken for a complete one."""
+    reply = ""
+    for _ in range(2):
+        reply = llm.chat(
+            [{"role": "system", "content": system}, {"role": "user", "content": prompt}], max_tokens=max_tokens
+        )
+        try:
+            data = parse_json(reply)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get(required):
+            return data, reply
+    return None, reply
 
 
 def _transcript(history: list[dict[str, str]]) -> str:
@@ -89,12 +107,19 @@ def interview_turn(
         f"Answers so far: {answered} of at most {MAX_TURNS}\n\n"
         "Next question:"
     )
-    reply = llm.chat(
-        [{"role": "system", "content": INTERVIEWER_SYSTEM}, {"role": "user", "content": prompt}],
-        temperature=0.3,
-        max_tokens=250,
+    message = ""
+    for _ in range(2):  # real models occasionally return an empty reply
+        reply = llm.chat(
+            [{"role": "system", "content": INTERVIEWER_SYSTEM}, {"role": "user", "content": prompt}],
+            temperature=0.3,
+            max_tokens=400,
+        )
+        message = re.sub(r"^(Interviewer|Next question)\s*:\s*", "", reply.strip(), flags=re.I).strip()
+        if message:
+            break
+    message = (
+        message or "Go one level deeper on your last point: what would you build, and what breaks first as load grows?"
     )
-    message = re.sub(r"^(Interviewer|Next question)\s*:\s*", "", reply.strip(), flags=re.I)
     return {"message": message, "done": False, "turn": answered}
 
 
@@ -110,15 +135,8 @@ def interview_feedback(
         f"Transcript:\n{_transcript(history)}\n\n"
         "Feedback:"
     )
-    reply = llm.chat(
-        [{"role": "system", "content": FEEDBACK_SYSTEM}, {"role": "user", "content": prompt}],
-        max_tokens=1200,
-    )
-    try:
-        data = parse_json(reply)
-        if not isinstance(data, dict):
-            raise ValueError("feedback is not an object")
-    except ValueError:
+    data, reply = _ask_json(llm, FEEDBACK_SYSTEM, prompt, "phases", 2500)
+    if data is None or not isinstance(data["phases"], list):
         return {"parsed": False, "summary": reply.strip()[:2000], "model": f"{llm.provider}/{llm.model}"}
 
     given = {}
@@ -181,15 +199,9 @@ def review_code(llm: LLM, problem: Any, code: str, result: dict[str, Any]) -> di
         f"Submission:\n```python\n{code.strip()}\n```\n\n"
         "Review:"
     )
-    reply = llm.chat(
-        [{"role": "system", "content": REVIEW_SYSTEM}, {"role": "user", "content": prompt}], max_tokens=900
-    )
+    data, reply = _ask_json(llm, REVIEW_SYSTEM, prompt, "summary", 1500)
     base = {"status": result["status"], "model": f"{llm.provider}/{llm.model}"}
-    try:
-        data = parse_json(reply)
-        if not isinstance(data, dict):
-            raise ValueError("review is not an object")
-    except ValueError:
+    if data is None:
         return {**base, "parsed": False, "summary": reply.strip()[:2000]}
     return {
         **base,
@@ -207,7 +219,7 @@ def next_hint(llm: LLM, problem: Any, code: str, result: dict[str, Any], given: 
     prompt = (
         f"{_problem_text(problem)}\n\n"
         "Author hints:\n" + "\n".join(f"{n}. {hint}" for n, hint in enumerate(problem.hints, 1)) + "\n\n"
-        f"Hints already given: {given}\n\n"
+        f"Hints already given: {given} (give a different hint from the earlier ones)\n\n"
         f"Test result:\n{_result_text(result)}\n\n"
         f"Submission:\n```python\n{code.strip()}\n```\n\n"
         "Hint:"
@@ -218,6 +230,7 @@ def next_hint(llm: LLM, problem: Any, code: str, result: dict[str, Any], given: 
         max_tokens=200,
     )
     hint = re.sub(r"^Hint\s*:\s*", "", reply.strip(), flags=re.I)
+    hint = hint or "Trace the first failing test by hand and note where your code's state differs from what you expect."
     return {"hint": hint, "given": given + 1, "model": f"{llm.provider}/{llm.model}"}
 
 

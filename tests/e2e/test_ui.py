@@ -100,7 +100,8 @@ def test_ai_coach_reviews_code_and_gives_hints(app_page, base_url):
 
 
 def test_ai_interviewer_asks_follow_ups_and_grades(app_page, base_url):
-    open_route(app_page, base_url, "/design/interview/url-shortener")
+    open_route(app_page, base_url, "/design/case/url-shortener")
+    app_page.get_by_role("link", name="Practise with the AI interviewer").click()
     app_page.get_by_role("button", name="Start interview").click()
     log = app_page.get_by_role("log")
     expect(log.locator(".bubble.interviewer")).to_have_count(1)
@@ -117,6 +118,36 @@ def test_ai_interviewer_asks_follow_ups_and_grades(app_page, base_url):
     expect(app_page.get_by_role("cell", name="1. Requirements")).to_be_visible()
     expect(app_page.get_by_text("Added a cache on the redirect path")).to_be_visible()
     expect(app_page.get_by_role("heading", name="Checklist points you missed")).to_be_visible()
+
+    open_route(app_page, base_url, "/")
+    expect(app_page.get_by_text("1 mock interview taken")).to_be_visible()
+
+
+def test_a_failed_interviewer_turn_hands_the_answer_back(app_page, base_url):
+    open_route(app_page, base_url, "/design/interview/rate-limiter")
+    app_page.get_by_role("button", name="Start interview").click()
+    answer = app_page.get_by_label("Your answer")
+    expect(answer).to_be_enabled()
+    app_page.route("**/interview", lambda route: route.fulfill(status=502, json={"detail": "model unavailable"}))
+    answer.fill(LONG_ANSWER)
+    app_page.get_by_role("button", name="Send answer").click()
+    expect(app_page.get_by_role("alert")).to_contain_text("model unavailable")
+    expect(answer).to_have_value(LONG_ANSWER)
+    expect(app_page.locator(".bubble.candidate")).to_have_count(0)
+
+    app_page.unroute("**/interview")
+    app_page.get_by_role("button", name="Send answer").click()
+    expect(app_page.locator(".bubble.interviewer")).to_have_count(2)
+
+    app_page.route(
+        "**/interview/feedback", lambda route: route.fulfill(status=502, json={"detail": "model unavailable"})
+    )
+    finish = app_page.get_by_role("button", name="End interview and get feedback")
+    finish.click()
+    expect(app_page.get_by_role("alert")).to_contain_text("model unavailable")
+    app_page.unroute("**/interview/feedback")
+    finish.click()
+    expect(app_page.get_by_role("heading", name="Feedback")).to_be_visible()
 
 
 def test_concept_quiz_and_mock_interview_checklist(app_page, base_url):

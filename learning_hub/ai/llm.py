@@ -369,6 +369,11 @@ class MockLLM:
             "failed": "The approach runs but gives wrong answers on some tests.",
             "timeout": "The submission is too slow or does not terminate.",
         }.get(status, "The submission does not run to completion.")
+        if status == "timeout":
+            shape = {
+                **shape,
+                "time": "Unknown: the run did not finish, so the structure-based estimate is not meaningful",
+            }
         return json.dumps(
             {
                 "summary": summary

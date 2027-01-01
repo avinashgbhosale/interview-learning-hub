@@ -71,6 +71,20 @@ def test_feedback_tolerates_sloppy_model_output():
     assert plain == {"parsed": False, "summary": "Good job overall.", "model": "test/scripted"}
 
 
+def test_cut_off_feedback_is_retried_and_never_graded_from_a_fragment():
+    # A reply cut off mid-JSON still contains complete inner objects; they must not be read as the feedback.
+    cut = '{"overall": 4, "phases": [{"title": "Requirements", "score": 4, "comment": "Good."}, {"title": "Est'
+    llm = Scripted(cut)
+    result = coach.interview_feedback(llm, CASE, cases.FRAMEWORK, [turn("candidate", "hi")])
+    assert result["parsed"] is False and len(llm.prompts) == 2
+
+
+def test_empty_interviewer_reply_falls_back_to_a_question():
+    llm = Scripted("  ")
+    message = coach.interview_turn(llm, CASE, cases.FRAMEWORK, [turn("candidate", LONG)])["message"]
+    assert message.endswith("?") and len(llm.prompts) == 2
+
+
 def test_static_review_reads_structure():
     assert "n^2" in coach.static_review(NESTED)["time"]
     assert "O(n)" in coach.static_review("def f(a):\n    s = set()\n    for x in a:\n        s.add(x)\n")["time"]
@@ -122,5 +136,7 @@ def test_interview_api(client):
     assert client.post(url, json={"history": history}).json()["max_turns"] == coach.MAX_TURNS
     feedback = client.post(f"{url}/feedback", json={"history": history}).json()
     assert feedback["verdict"] and feedback["score"] >= 1
+    too_long = [*history, turn("interviewer", "q"), turn("candidate", "x" * 6001)]
+    assert client.post(url, json={"history": too_long}).status_code == 422
     assert client.get("/api/overview").json()["sysdesign"]["mock"]["taken"] == 1
     assert client.post("/api/sysdesign/cases/nope/interview", json={"history": []}).status_code == 404

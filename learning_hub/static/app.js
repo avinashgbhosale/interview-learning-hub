@@ -126,6 +126,7 @@ window.addEventListener("hashchange", render);
 route("/", async () => {
   const o = await api("/api/overview");
   const d = o.dsa, s = o.sysdesign, a = o.ai;
+  const mocks = s.mock ? s.mock.taken : 0;
   const card = (href, title, stat, sub, ratio) =>
     h("a", { class: "card", href }, h("h3", {}, title), h("div", { class: "stat" }, stat), h("p", { class: "muted small" }, sub), ratio === undefined ? null : bar(ratio));
   return [
@@ -135,7 +136,7 @@ route("/", async () => {
       card("#/dsa", "DSA problems solved", `${d.solved} / ${d.total}`, `${d.attempts} submissions`, d.solved / d.total),
       card("#/dsa/review", "Reviews due today", d.due_reviews, "Spaced repetition queue"),
       card("#/design", "System design studied", `${s.concepts_done + s.cases_done} / ${s.concepts + s.cases}`,
-        `${s.concepts} concepts, ${s.cases} case studies`, (s.concepts_done + s.cases_done) / (s.concepts + s.cases)),
+        `${s.concepts} concepts, ${s.cases} case studies, ${mocks} mock interview${mocks === 1 ? "" : "s"} taken`, (s.concepts_done + s.cases_done) / (s.concepts + s.cases)),
       card("#/ai", "AI lessons studied", `${a.lessons_done} / ${a.lessons}`, `Model provider: ${a.provider}`, a.lessons_done / a.lessons)),
     h("h2", {}, "DSA progress by topic"),
     h("div", { class: "panel" }, Object.entries(d.by_topic).map(([topic, v]) =>
@@ -371,6 +372,7 @@ route("/design/case/([^/]+)", async (id) => {
     h("div", { class: "row spread" }, h("div", { class: "row" }, h("h1", {}, c.title), tag(c.difficulty, c.difficulty)), studiedToggle("case", c)),
     h("p", {}, c.prompt),
     h("div", { class: "row", style: "margin-bottom:14px" }, h("a", { class: "btn", href: `#/design/mock/${c.id}` }, "Start a mock interview"),
+      h("a", { class: "btn", href: `#/design/interview/${c.id}` }, "Practise with the AI interviewer"),
       c.concepts.map((k) => h("a", { class: "tag accent", href: `#/design/concept/${k.id}` }, k.title))),
     section("1. Requirements", h("strong", {}, "Functional"), list(c.requirements.functional), h("strong", {}, "Non-functional"), list(c.requirements.non_functional)),
     section("2. Estimates", list(c.estimates)),
@@ -446,7 +448,7 @@ route("/design/interview/([^/]+)", async (id) => {
   const log = h("div", { class: "chat", role: "log", "aria-live": "polite" });
   const status = h("div", { "aria-live": "polite" });
   const feedback = h("div", { "aria-live": "polite" });
-  const answer = h("textarea", { rows: 5, placeholder: "Type your answer. Ctrl+Enter to send.", "aria-label": "Your answer", disabled: true });
+  const answer = h("textarea", { rows: 5, placeholder: "Type your answer. Ctrl+Enter to send.", "aria-label": "Your answer", maxlength: 6000, disabled: true });
   const send = h("button", { class: "primary", disabled: true }, "Send answer");
   const finish = h("button", { disabled: true }, "End interview and get feedback");
   const start = h("button", { class: "primary" }, "Start interview");
@@ -458,10 +460,17 @@ route("/design/interview/([^/]+)", async (id) => {
     history.push(turn);
     log.append(bubble(turn));
     log.scrollTop = log.scrollHeight;
+    updateCounter();
+  };
+  const updateCounter = () => {
     const answered = history.filter((t) => t.role === "candidate").length;
     counter.textContent = `${answered} of up to ${maxTurns} answers`;
     finish.disabled = answered === 0;
   };
+  const mockNote = notice("info", "Running on the offline mock model: it walks through the phases in order and grades by keywords and answer length. Pick a real model (set NVIDIA_API_KEY or OPENAI_API_KEY and restart) for an interviewer that reacts to what you say.");
+  const syncNote = () => { mockNote.hidden = provider.value !== "mock"; };
+  provider.addEventListener("change", syncNote);
+  syncNote();
   const ask = async () => {
     answer.disabled = send.disabled = true;
     fill(status, spinner("The interviewer is thinking…"));
@@ -474,15 +483,24 @@ route("/design/interview/([^/]+)", async (id) => {
       answer.disabled = send.disabled = false;
       answer.focus();
     } catch (error) {
-      const retry = h("button", {}, "Try again");
-      retry.addEventListener("click", ask);
-      fill(status, notice("bad", error.message), retry);
+      // Hand the unanswered turn back so the learner can edit it, retry, or end the interview.
+      const last = history[history.length - 1];
+      if (last && last.role === "candidate") {
+        history.pop();
+        log.lastChild.remove();
+        answer.value = last.text;
+        updateCounter();
+      }
+      answer.disabled = send.disabled = false;
+      if (!history.length) start.hidden = false;
+      fill(status, notice("bad", `${error.message} ${history.length ? "Your answer is back in the box: edit it or send it again." : "Press Start interview to try again."}`));
     }
   };
   start.addEventListener("click", () => { start.hidden = true; provider.disabled = true; ask(); });
   send.addEventListener("click", () => {
     const text = answer.value.trim();
     if (!text) return fill(status, notice("warn", "Write an answer first."));
+    if (text.length > 6000) return fill(status, notice("warn", `Answers can be at most 6,000 characters; this one is ${text.length}.`));
     answer.value = "";
     push("candidate", text);
     ask();
@@ -490,9 +508,12 @@ route("/design/interview/([^/]+)", async (id) => {
   answer.addEventListener("keydown", (event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) send.click(); });
   finish.addEventListener("click", async () => {
     answer.disabled = send.disabled = true;
+    fill(status);
+    let graded = false;
     await run(finish, feedback, async () => {
       const r = await api(`/api/sysdesign/cases/${id}/interview/feedback`, { body: { history, provider: provider.value } });
-      if (!r.parsed) return [h("h2", {}, "Feedback"), h("p", { style: "white-space:pre-wrap" }, r.summary)];
+      graded = true;
+      if (!r.parsed) return [h("h2", {}, "Feedback"), notice("warn", "The model did not return structured feedback, so nothing was saved. Its reply is below."), h("p", { style: "white-space:pre-wrap" }, r.summary)];
       const section = (title, items) => (items.length ? [h("h3", {}, title), list(items)] : null);
       return [
         h("h2", {}, "Feedback"),
@@ -507,14 +528,13 @@ route("/design/interview/([^/]+)", async (id) => {
         h("p", { class: "muted small" }, `Graded by ${r.model}. Saved to your mock interview history.`),
       ];
     }, "Writing feedback…");
-    finish.hidden = send.hidden = answer.hidden = true;
+    if (graded) finish.hidden = send.hidden = answer.hidden = true;
+    else answer.disabled = send.disabled = history[history.length - 1].role !== "interviewer";
   });
   return [
     crumbs({ href: "#/design", text: "System design" }, { href: `#/design/case/${id}`, text: m.title }, { text: "AI interviewer" }),
     h("h1", {}, `AI interviewer: ${m.title}`),
-    config.default_provider === "mock"
-      ? notice("info", "Running on the offline mock model: it walks through the phases in order and grades by keywords and answer length. Set NVIDIA_API_KEY or OPENAI_API_KEY and restart for an interviewer that reacts to what you say.")
-      : null,
+    mockNote,
     h("div", { class: "split" },
       h("div", {},
         h("div", { class: "panel" }, log, status, answer,
